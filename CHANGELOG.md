@@ -33,6 +33,11 @@ Fleet: add a compute or control node once, every machine has it.
   git root); `--agent-rules-only FILE` writes the block only to FILE; both take it out of
   `~/.claude/CLAUDE.md` and are remembered for re-runs (`--agent-rules-default` goes back); the
   pre-0.1 `wsl-compute` markers are only replaced in the two default files
+- agent rules: `control --agent-rules-hook` (with a scope, needs python3) gives Codex the rules
+  through a SessionStart hook, `cnode agent-rules-hook`, that prints them only when the session's
+  cwd is inside the scope; installs it in `~/.codex/hooks.json` and its `trusted_hash` in
+  `~/.codex/config.toml` (Codex skips untrusted user hooks silently); `--no-agent-rules-hook`
+  removes both. Checked end to end with Codex 0.167.2
 - tests: `fleetlocal` (gh emulated on a directory) and `fleet` (3 nodes, 2 control users, real
   certificates)
 

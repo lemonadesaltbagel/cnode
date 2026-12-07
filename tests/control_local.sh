@@ -255,5 +255,31 @@ as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-scope "
 check "--agent-rules-scope of a missing directory is refused" test "$rc" = 2
 as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-default </dev/null >/dev/null 2>&1
 check "--agent-rules-default forgets the scope" sh -c "! grep -q '^agent_rules_scope=' '$H5/.config/compute-node/config' && grep -q 'BEGIN compute-node' '$H5/.claude/CLAUDE.md'"
+echo "-- agent rules: --agent-rules-hook (Codex SessionStart hook)"
+H6="$(new_home home6)"; mkdir -p "$H6/.codex" "$H6/ws/repo" "$H6/out"
+printf 'model = "m"\n\n[projects."/p"]\ntrust_level = "trusted"\n' >"$H6/.codex/config.toml"
+as_user "$H6" bash "$REPO/install.sh" control --no-install --agent-rules-hook </dev/null >/dev/null 2>&1; rc=$?
+check "--agent-rules-hook without a scope is refused" test "$rc" = 2
+as_user "$H6" bash "$REPO/install.sh" control --no-install --agent-rules-scope "$H6/ws" --agent-rules-hook </dev/null >/dev/null 2>&1
+HC="\"$H6/.local/bin/cnode\" agent-rules-hook"
+check "hook in ~/.codex/hooks.json" grep -qF 'agent-rules-hook' "$H6/.codex/hooks.json"
+check "hook trusted in config.toml with Codex's hash, own settings kept" python3 -c '
+import hashlib, json, sys
+h, conf, cmd = sys.argv[1:]
+ident = {"event_name": "session_start", "matcher": "startup|clear|compact", "hooks": [{"type": "command", "command": cmd, "timeout": 600, "async": False}]}
+want = "sha256:" + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+text = open(conf).read()
+assert "[hooks.state.\"%s/hooks.json:session_start:0:0\"]\ntrusted_hash = \"%s\"" % (h, want) in text
+assert text.startswith("model = \"m\"") and "trust_level" in text' "$H6/.codex" "$H6/.codex/config.toml" "$HC"
+check "no rules block in ~/.codex/AGENTS.md (the hook gives them)" sh -c "! grep -q 'compute-node' '$H6/.codex/AGENTS.md'"
+check "Claude Code still gets DIR/CLAUDE.md" grep -q 'BEGIN compute-node' "$H6/ws/CLAUDE.md"
+check "hook prints the rules inside the scope" sh -c "echo '{\"cwd\":\"$H6/ws/repo\",\"source\":\"startup\"}' | env -i HOME='$H6' PATH=/usr/bin:/bin '$H6/.local/bin/cnode' agent-rules-hook | grep -q 'Remote compute nodes'"
+check "hook prints nothing outside the scope" test -z "$(echo "{\"cwd\":\"$H6/out\"}" | env -i HOME="$H6" PATH=/usr/bin:/bin "$H6/.local/bin/cnode" agent-rules-hook)"
+before="$(snapshot "$H6")"
+as_user "$H6" bash "$REPO/install.sh" control --no-install </dev/null >/dev/null 2>&1
+check "re-run without options keeps the hook unchanged" test "$before" = "$(snapshot "$H6")"
+as_user "$H6" bash "$REPO/install.sh" control --no-install --no-agent-rules-hook </dev/null >/dev/null 2>&1
+check "--no-agent-rules-hook removes hooks.json and the trust block" sh -c "test ! -e '$H6/.codex/hooks.json' && ! grep -q 'compute-node' '$H6/.codex/config.toml' && grep -q trust_level '$H6/.codex/config.toml'"
+check "--no-agent-rules-hook: ~/.codex/AGENTS.md gets the scoped block back" grep -q '^- Scope:' "$H6/.codex/AGENTS.md"
 check "control --help works" sh -c "bash '$REPO/install.sh' control --help | grep -q -- '--no-agent-rules'"
 finish

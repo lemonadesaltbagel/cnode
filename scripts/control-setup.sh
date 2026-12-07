@@ -23,7 +23,11 @@
 #                        Claude Code gets DIR/CLAUDE.md (read from every parent directory); Codex
 #                        only reads AGENTS.md up to the git root, so ~/.codex/AGENTS.md keeps the
 #                        block with a line limiting it to DIR; remembered for later re-runs
-#   --agent-rules-default  forget --agent-rules-only/--agent-rules-scope: back to the defaults
+#   --agent-rules-hook   with --agent-rules-scope: give Codex the rules through a SessionStart hook
+#                        (`cnode agent-rules-hook`, in ~/.codex/hooks.json, trusted in config.toml)
+#                        that prints them only inside the scope, instead of ~/.codex/AGENTS.md;
+#                        needs python3; remembered (--no-agent-rules-hook turns it off)
+#   --agent-rules-default  forget --agent-rules-only/-scope/-hook: back to the defaults
 #   --no-agent-rules     do not write the rules block anywhere (this run)
 #   --lang en|zh-CN      language of the rules block (default en)
 #   --no-install         do not install mutagen or the docker CLI (use what is on PATH)
@@ -32,7 +36,7 @@
 # Safe to re-run: files are only rewritten when their content changes.
 set -euo pipefail
 
-HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); ONLY=(); SCOPE=(); ONLY_SET=0; NORULES=0; LANG_=en
+HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); ONLY=(); SCOPE=(); ONLY_SET=0; HOOK="";  NORULES=0; LANG_=en
 INSTALL=1; DOCKER=1; DOCKER_DEFAULT=1; SRC=""
 FLEET_INIT=""; FLEET_JOIN=""; FLEET_CA=""; FLEET_NAME=""; FLEET_NOPASS=0
 MUTAGEN_VERSION="${MUTAGEN_VERSION:-0.18.1}"
@@ -53,7 +57,9 @@ while [ $# -gt 0 ]; do
     --agent-rules-only) f="${2:?}"; case "$f" in /*) ;; *) f="$PWD/$f" ;; esac; ONLY+=("$f"); ONLY_SET=1; shift 2 ;;
     --agent-rules-scope) d="${2:?}"; [ -d "$d" ] || { echo "control-setup: --agent-rules-scope: no directory $d" >&2; exit 2; }
       SCOPE+=("$(cd "$d" && pwd)"); ONLY_SET=1; shift 2 ;;
-    --agent-rules-default) ONLY=(); SCOPE=(); ONLY_SET=1; shift ;;
+    --agent-rules-hook) HOOK=1; shift ;;
+    --no-agent-rules-hook) HOOK=0; shift ;;
+    --agent-rules-default) ONLY=(); SCOPE=(); ONLY_SET=1; HOOK=0; shift ;;
     --no-agent-rules) NORULES=1; shift ;;
     --lang) LANG_="${2:?}"; shift 2 ;;
     --no-install) INSTALL=0; shift ;;
@@ -69,6 +75,12 @@ done
 case "$LANG_" in en|zh-CN) ;; *) echo "control-setup: --lang must be en or zh-CN" >&2; exit 2 ;; esac
 { [ "$NORULES" = 1 ] && [ "$ONLY_SET" = 1 ]; } && { echo "control-setup: --no-agent-rules excludes --agent-rules-only/-scope/-default" >&2; exit 2; }
 { [ ${#ONLY[@]} -gt 0 ] && [ ${#SCOPE[@]} -gt 0 ]; } && { echo "control-setup: --agent-rules-only and --agent-rules-scope exclude each other" >&2; exit 2; }
+if [ "$HOOK" = 1 ]; then
+  cf="${CN_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/compute-node}/config"
+  { [ ${#SCOPE[@]} -gt 0 ] || { [ "$ONLY_SET" = 0 ] && grep -q '^agent_rules_scope=' "$cf" 2>/dev/null; }; } ||
+    { echo "control-setup: --agent-rules-hook needs --agent-rules-scope DIR" >&2; exit 2; }
+  command -v python3 >/dev/null 2>&1 || { echo "control-setup: --agent-rules-hook needs python3" >&2; exit 2; }
+fi
 { [ -n "$FLEET_INIT" ] && [ -n "$FLEET_JOIN" ]; } && { echo "control-setup: --fleet-init and --fleet exclude each other" >&2; exit 2; }
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -196,6 +208,11 @@ if [ "$NORULES" = 0 ]; then
   fi
   ONLY=(); while IFS= read -r f; do [ -n "$f" ] && ONLY+=("$f"); done < <(sed -n 's/^agent_rules=//p' "$CN_CONF")
   SCOPE=(); while IFS= read -r d; do [ -n "$d" ] && SCOPE+=("$d"); done < <(sed -n 's/^agent_rules_scope=//p' "$CN_CONF")
+  if [ -n "$HOOK" ]; then
+    { grep -v '^agent_rules_hook=' "$CN_CONF" || true; if [ "$HOOK" = 1 ]; then echo agent_rules_hook=1; fi; } >"$CN_CONF.new" && mv "$CN_CONF.new" "$CN_CONF"
+  fi
+  HOOK=0; [ ${#SCOPE[@]} -gt 0 ] && grep -qx 'agent_rules_hook=1' "$CN_CONF" && HOOK=1
+  [ "$HOOK" = 1 ] && [ ! -d "$HOME/.codex" ] && { note "no ~/.codex: no Codex hook"; HOOK=0; }
   say "Agent rules block (skip with --no-agent-rules)"
   tpl="$SRC/templates/agent-rules.$LANG_.md"
   [ -f "$tpl" ] || { echo "control-setup: missing $tpl" >&2; exit 1; }
@@ -205,7 +222,7 @@ if [ "$NORULES" = 0 ]; then
     for f in "${ONLY[@]}"; do TARGETS+=("$f"); TPLS+=("$tpl"); done
   elif [ ${#SCOPE[@]} -gt 0 ]; then
     for d in "${SCOPE[@]}"; do TARGETS+=("$d/CLAUDE.md"); TPLS+=("$tpl"); done
-    if [ -d "$HOME/.codex" ]; then
+    if [ -d "$HOME/.codex" ] && [ "$HOOK" = 0 ]; then
       dirs=""; for d in "${SCOPE[@]}"; do dirs="${dirs:+$dirs, }\`$d\`"; done
       if [ "$LANG_" = zh-CN ]; then line="- 适用范围：仅当工作目录在 $dirs 之内（含子目录）时适用，其他目录下忽略本节。"
       else line="- Scope: these rules apply only when the working directory is inside $dirs (or below); ignore this section everywhere else."; fi
@@ -236,6 +253,18 @@ if [ "$NORULES" = 0 ]; then
       if [ -n "$body" ]; then printf '%s\n' "$body" >"$f"; else : >"$f"; fi
       note "removed the block from: $f"
     done
+  fi
+  # Codex hook: added with --agent-rules-hook, removed again when it is off
+  hook_cmd="\"$BIN/cnode\" agent-rules-hook"
+  if [ "$HOOK" = 1 ]; then
+    say "Codex SessionStart hook (rules only inside the scope)"
+    mkdir -p "$SHARE"; copy_if_changed "$tpl" "$SHARE/agent-rules.md" 644
+    python3 "$SRC/scripts/codex-hook.py" on "$HOME/.codex" "$hook_cmd" || { warn "Codex hook not installed"; exit 1; }
+  elif grep -qF "$hook_cmd" "$HOME/.codex/hooks.json" 2>/dev/null || grep -qx '# BEGIN compute-node' "$HOME/.codex/config.toml" 2>/dev/null; then
+    say "Codex SessionStart hook: removing"
+    if have python3; then python3 "$SRC/scripts/codex-hook.py" off "$HOME/.codex" "$hook_cmd"
+    else warn "python3 missing: remove the cnode agent-rules-hook entry from ~/.codex/hooks.json and the compute-node block from ~/.codex/config.toml by hand"; fi
+    rm -f "$SHARE/agent-rules.md"
   fi
 fi
 

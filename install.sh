@@ -35,7 +35,7 @@ main() {
     src="$(mktemp -d "${TMPDIR:-/tmp}/compute-node.XXXXXX")"
     trap 'rm -rf "$src"' EXIT
     local files=(scripts/"$role"-setup.sh node/cn-status)
-    if [ "$role" = control ]; then files+=(bin/cnode templates/agent-rules.en.md templates/agent-rules.zh-CN.md)
+    if [ "$role" = control ]; then files+=(bin/cnode scripts/codex-hook.py templates/agent-rules.en.md templates/agent-rules.zh-CN.md)
     else files+=(node/cn-authorize node/cn-fleet-apply scripts/windows-setup.sh scripts/wincalc.sh); fi
     ensure_fetcher
     local f

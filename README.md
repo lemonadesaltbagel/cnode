@@ -308,7 +308,13 @@ rules to everything under DIR, nested git repositories included: Claude Code rea
 every parent directory, so the block goes to `DIR/CLAUDE.md` and out of `~/.claude/CLAUDE.md`.
 Codex only reads `AGENTS.md` from the git root down (and its `project_root_markers` setting is
 global), so `~/.codex/AGENTS.md` keeps the block with a line telling the model it only applies
-inside DIR. `--agent-rules-only FILE` (repeatable) writes the block only to FILE and removes it
+inside DIR. To make that a hard limit for Codex too, add `--agent-rules-hook` (needs `python3`):
+Codex then gets the rules from a SessionStart hook, `cnode agent-rules-hook` in
+`~/.codex/hooks.json`, which prints them only when the session's working directory is inside DIR,
+instead of from `~/.codex/AGENTS.md`. Codex only runs a user hook it trusts, so the install also
+writes the hook's `trusted_hash` to `~/.codex/config.toml` (between `# BEGIN compute-node` /
+`# END compute-node`); the hook runs on `startup|clear|compact`, not on resume, whose history
+already holds the rules. `--no-agent-rules-hook` removes both again. `--agent-rules-only FILE` (repeatable) writes the block only to FILE and removes it
 from both default files. Either choice is kept in `~/.config/compute-node/config` for later re-runs;
 `--agent-rules-default` goes back. It tells an agent to: edit and search locally and run builds/tests/GPU work through `rx`;
 run `rx nodes --json` before dispatching heavy work and choose by `hardware` (CPU model, effective
@@ -350,6 +356,7 @@ lets the agent run anything on the node without asking, and files it writes ther
 | `~/.ssh/id_ed25519` | Created only if missing; a passphrase goes to the macOS keychain. |
 | Mutagen daemon, docker context per node | `docker context use <first node>` unless `--keep-docker-context`. |
 | Agent rules block in `~/.claude/CLAUDE.md` (+ `~/.codex/AGENTS.md`) | Between markers, replaced in place; `--no-agent-rules` skips; `--agent-rules-scope DIR` / `--agent-rules-only FILE` move it (remembered). |
+| Codex hook (`--agent-rules-hook` only) | Group in `~/.codex/hooks.json` (other hooks kept), trust entry between markers in `~/.codex/config.toml`, rules copy in `~/.local/share/compute-node/agent-rules.md`; `--no-agent-rules-hook` removes them. |
 | Fleet (only with `--fleet-init`/`--fleet`) | `~/.config/compute-node/fleet/` (pinned CA key, last verified registry, certificate; on the admin also the CA private key), the background sync (`~/Library/LaunchAgents/io.github.lemonadesaltbagel.cnode.fleet-sync.plist`, `~/.config/systemd/user/cnode-fleet-sync.timer`, or a crontab line). |
 
 ## Windows side (WSL nodes)

@@ -12,6 +12,8 @@
 #   cnode status [--json] [<name>...]   (same as: rx nodes [--json])
 #   cnode key                    print the line to run on a compute node to authorize this machine
 #   cnode init                   (re)write the SSH Include and the generated ssh_config
+#   cnode agent-rules-hook       Codex SessionStart hook (control --agent-rules-hook): prints the
+#                                agent rules when the session's cwd is inside an agent_rules_scope
 #
 # Fleet (one SSH CA for all nodes; new nodes show up everywhere by themselves, see README):
 #   cnode fleet init <owner/repo | dir:/path> [--name N] [--no-passphrase]   create the fleet here (admin)
@@ -1356,6 +1358,25 @@ cmd_fleet() {
   esac
 }
 
+# ---- agent rules hook --------------------------------------------------------------------
+# Reads the hook's JSON on stdin; prints the rules (installed by control --agent-rules-hook)
+# when its cwd is inside an agent_rules_scope= directory of the config. Never fails.
+cmd_agent_rules_hook() {
+  local input cwd real d dr rules="$SHARE/agent-rules.md"
+  input="$(cat)"
+  [ -f "$rules" ] && [ -f "$CONF_FILE" ] || return 0
+  cwd="$(printf '%s' "$input" | sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  [ -n "$cwd" ] || cwd="$PWD"
+  real="$(cd "$cwd" 2>/dev/null && pwd -P)" || real="$cwd"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    dr="$(cd "$d" 2>/dev/null && pwd -P)" || dr="$d"
+    case "$cwd/" in "$d"/*|"$dr"/*) ;; *) case "$real/" in "$d"/*|"$dr"/*) ;; *) continue ;; esac ;; esac
+    grep -v '^<!-- [A-Z]* compute-node -->$' "$rules"; return 0
+  done < <(sed -n 's/^agent_rules_scope=//p' "$CONF_FILE")
+  return 0
+}
+
 # ---- main --------------------------------------------------------------------------------
 PROG="$(basename "$0")"
 case "$PROG" in
@@ -1372,6 +1393,7 @@ case "$sub" in
   status|nodes) cmd_status "$@" ;;
   key) authorize_line ;;
   init) cmd_init ;;
+  agent-rules-hook) cmd_agent_rules_hook ;;
   run) PROG=rx; cmd_rx "$@" ;;
   sync) PROG=wsync; cmd_wsync "$@" ;;
   fleet) cmd_fleet "$@" ;;

@@ -279,7 +279,11 @@ cnode fleet approve                                                             
 节点只服务部分项目时，用 `--agent-rules-scope 目录`（可重复）把规则限定在该目录之下（包括其中各自独立的 git 仓库）：
 Claude Code 会读取每一级父目录的 `CLAUDE.md`，所以规则写到 `目录/CLAUDE.md`，并从 `~/.claude/CLAUDE.md` 删掉；
 Codex 只从 git 根目录往下读 `AGENTS.md`（`project_root_markers` 又是全局设置），所以 `~/.codex/AGENTS.md`
-保留规则，并加一行告诉模型只在该目录内适用。`--agent-rules-only 文件`（可重复）只写到这些文件，并从两个默认文件中删掉。
+保留规则，并加一行告诉模型只在该目录内适用。想让 Codex 也做到程序层面的限制，再加 `--agent-rules-hook`（需要 `python3`）：
+Codex 改由 SessionStart hook 取得规则，即 `~/.codex/hooks.json` 里的 `cnode agent-rules-hook`，只在会话工作目录位于该目录内时输出规则，
+不再写 `~/.codex/AGENTS.md`。Codex 只运行已信任的用户 hook，所以安装时会把该 hook 的 `trusted_hash` 写进 `~/.codex/config.toml`
+（`# BEGIN compute-node` / `# END compute-node` 之间）；hook 只在 `startup|clear|compact` 时运行，resume 时不运行（历史里已有规则）。
+`--no-agent-rules-hook` 会把两者删掉。`--agent-rules-only 文件`（可重复）只写到这些文件，并从两个默认文件中删掉。
 两种选择都记在 `~/.config/compute-node/config` 里，以后重跑沿用；`--agent-rules-default` 恢复默认。
 规则告诉 agent：在本地编辑和搜索，构建/测试/GPU 任务一律走 `rx`；派发重负载前先 `rx nodes --json`，按 `hardware`
 （CPU 型号、实际可用 CPU、内存、GPU 型号/显存/CUDA）和实时 `load` 选节点；不要假定节点空闲；保留内存余量（节点可用内存或
@@ -317,6 +321,7 @@ Codex 只从 git 根目录往下读 `AGENTS.md`（`project_root_markers` 又是�
 | `~/.ssh/id_ed25519` | 仅在缺少时新建；有密码短语时存入 macOS 钥匙串。 |
 | Mutagen 守护进程、每个节点一个 docker context | 默认 `docker context use <第一个节点>`，`--keep-docker-context` 可跳过。 |
 | `~/.claude/CLAUDE.md`（及 `~/.codex/AGENTS.md`）中的 agent 规则块 | 在标记之间，原位替换；`--no-agent-rules` 跳过；`--agent-rules-scope 目录` / `--agent-rules-only 文件` 改写位置（会记住）。 |
+| Codex hook（仅 `--agent-rules-hook`） | `~/.codex/hooks.json` 中的一组（其他 hook 保留）、`~/.codex/config.toml` 中标记之间的信任项、规则副本 `~/.local/share/compute-node/agent-rules.md`；`--no-agent-rules-hook` 删除。 |
 
 ## Windows 一侧（WSL 节点）
 
