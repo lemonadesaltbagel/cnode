@@ -276,6 +276,10 @@ cnode fleet approve                                                             
 控制节点安装会在 `<!-- BEGIN compute-node -->` 和 `<!-- END compute-node -->` 之间写入一段规则：写到
 `~/.claude/CLAUDE.md`（Claude Code）、存在 `~/.codex` 时写到 `~/.codex/AGENTS.md`（Codex），以及每个
 `--agent-rules 文件`；`--lang zh-CN` 用中文，`--no-agent-rules` 跳过。重跑时原位替换这一段，文件其余内容不动。
+不想写进全局文件时，用 `--agent-rules-only 文件`（可重复）：只写到这些文件，并从 `~/.claude/CLAUDE.md` 和
+`~/.codex/AGENTS.md` 中删掉这一段；这个选择记在 `~/.config/compute-node/config` 里，以后重跑沿用，
+`--agent-rules-default` 恢复默认。对 Claude Code，可以写到一个单独的文件，再在项目的 `CLAUDE.md` 里用
+`@~/文件路径` 引用。
 规则告诉 agent：在本地编辑和搜索，构建/测试/GPU 任务一律走 `rx`；派发重负载前先 `rx nodes --json`，按 `hardware`
 （CPU 型号、实际可用 CPU、内存、GPU 型号/显存/CUDA）和实时 `load` 选节点；不要假定节点空闲；保留内存余量（节点可用内存或
 显存（或 Windows 提交内存余量）低于任务所需加余量时不要启动）；节点报告 Windows 待办步骤时先把准确命令告诉用户；不在节点上用 sudo
@@ -311,7 +315,7 @@ cnode fleet approve                                                             
 | `~/.local/bin/cnode`、`rx`、`wsync`（符号链接）、`~/.local/share/compute-node/cn-status` | 需要时在 shell 配置文件里加 PATH。 |
 | `~/.ssh/id_ed25519` | 仅在缺少时新建；有密码短语时存入 macOS 钥匙串。 |
 | Mutagen 守护进程、每个节点一个 docker context | 默认 `docker context use <第一个节点>`，`--keep-docker-context` 可跳过。 |
-| `~/.claude/CLAUDE.md`（及 `~/.codex/AGENTS.md`）中的 agent 规则块 | 在标记之间，原位替换；`--no-agent-rules` 跳过。 |
+| `~/.claude/CLAUDE.md`（及 `~/.codex/AGENTS.md`）中的 agent 规则块 | 在标记之间，原位替换；`--no-agent-rules` 跳过；`--agent-rules-only 文件` 改写到该文件（会记住）。 |
 
 ## Windows 一侧（WSL 节点）
 

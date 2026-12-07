@@ -303,7 +303,11 @@ The control-node install writes a block between `<!-- BEGIN compute-node -->` an
 `<!-- END compute-node -->` to `~/.claude/CLAUDE.md` (Claude Code), to `~/.codex/AGENTS.md` when
 `~/.codex` exists (Codex), and to any `--agent-rules FILE`; `--lang zh-CN` writes it in Chinese,
 `--no-agent-rules` skips it. Re-running replaces the block in place and leaves the rest of the file
-alone. It tells an agent to: edit and search locally and run builds/tests/GPU work through `rx`;
+alone. To keep the rules out of the global files, `--agent-rules-only FILE` (repeatable) writes the
+block only to FILE and removes it from `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; the choice is
+kept in `~/.config/compute-node/config` for later re-runs, and `--agent-rules-default` goes back.
+For Claude Code, FILE can be a file of its own that a project's `CLAUDE.md` imports with
+`@~/path/to/FILE`. It tells an agent to: edit and search locally and run builds/tests/GPU work through `rx`;
 run `rx nodes --json` before dispatching heavy work and choose by `hardware` (CPU model, effective
 CPUs, RAM, GPU model/memory/CUDA) and live `load`; never assume a node is idle; keep memory
 headroom (do not start a job on a node whose available RAM or GPU memory is below what the job
@@ -342,7 +346,7 @@ lets the agent run anything on the node without asking, and files it writes ther
 | `~/.local/bin/cnode`, `rx`, `wsync` (symlinks), `~/.local/share/compute-node/cn-status` | PATH line added to your shell rc if needed. |
 | `~/.ssh/id_ed25519` | Created only if missing; a passphrase goes to the macOS keychain. |
 | Mutagen daemon, docker context per node | `docker context use <first node>` unless `--keep-docker-context`. |
-| Agent rules block in `~/.claude/CLAUDE.md` (+ `~/.codex/AGENTS.md`) | Between markers, replaced in place; `--no-agent-rules` skips. |
+| Agent rules block in `~/.claude/CLAUDE.md` (+ `~/.codex/AGENTS.md`) | Between markers, replaced in place; `--no-agent-rules` skips; `--agent-rules-only FILE` moves it to FILE (remembered). |
 | Fleet (only with `--fleet-init`/`--fleet`) | `~/.config/compute-node/fleet/` (pinned CA key, last verified registry, certificate; on the admin also the CA private key), the background sync (`~/Library/LaunchAgents/io.github.lemonadesaltbagel.cnode.fleet-sync.plist`, `~/.config/systemd/user/cnode-fleet-sync.timer`, or a crontab line). |
 
 ## Windows side (WSL nodes)

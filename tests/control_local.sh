@@ -220,5 +220,25 @@ check "exactly one rules block after re-runs" test "$(grep -c '^<!-- BEGIN compu
 H4="$(new_home home4)"
 as_user "$H4" bash "$REPO/install.sh" control --no-install --no-agent-rules </dev/null >/dev/null 2>&1
 check "--no-agent-rules writes no CLAUDE.md" test ! -e "$H4/.claude/CLAUDE.md"
+echo "-- agent rules: --agent-rules-only moves the block out of the default files and is remembered"
+H5="$(new_home home5)"; mkdir -p "$H5/.codex" "$H5/.claude" "$H5/proj"
+printf 'my global notes\n' >"$H5/.claude/CLAUDE.md"
+printf 'proj notes\n\n<!-- BEGIN wsl-compute -->\nown nodes\n<!-- END wsl-compute -->\n' >"$H5/proj/CLAUDE.md"
+as_user "$H5" bash "$REPO/install.sh" control --no-install </dev/null >/dev/null 2>&1
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-only "$H5/rules.md" </dev/null >/dev/null 2>&1
+check "--agent-rules-only writes FILE" grep -q '^<!-- BEGIN compute-node -->$' "$H5/rules.md"
+check "block removed from ~/.claude/CLAUDE.md, own notes kept" sh -c "grep -q 'my global notes' '$H5/.claude/CLAUDE.md' && ! grep -q 'compute-node' '$H5/.claude/CLAUDE.md'"
+check "block removed from ~/.codex/AGENTS.md" sh -c "! grep -q 'compute-node' '$H5/.codex/AGENTS.md'"
+check "remembered in the config" grep -qx "agent_rules=$H5/rules.md" "$H5/.config/compute-node/config"
+before="$(snapshot "$H5")"
+as_user "$H5" bash "$REPO/install.sh" control --no-install </dev/null >/dev/null 2>&1
+check "re-run without options keeps the saved targets" test "$before" = "$(snapshot "$H5")"
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules "$H5/proj/CLAUDE.md" </dev/null >/dev/null 2>&1
+check "own wsl-compute block in a project file is kept" sh -c "grep -q 'own nodes' '$H5/proj/CLAUDE.md' && grep -q 'BEGIN compute-node' '$H5/proj/CLAUDE.md'"
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-default </dev/null >/dev/null 2>&1
+check "--agent-rules-default writes the default files again" sh -c "grep -q 'BEGIN compute-node' '$H5/.claude/CLAUDE.md' && grep -q 'BEGIN compute-node' '$H5/.codex/AGENTS.md'"
+check "--agent-rules-default forgets the saved targets" sh -c "! grep -q '^agent_rules=' '$H5/.config/compute-node/config'"
+as_user "$H5" bash "$REPO/install.sh" control --no-install --no-agent-rules --agent-rules-only "$H5/x.md" </dev/null >/dev/null 2>&1; rc=$?
+check "--no-agent-rules with --agent-rules-only is refused" test "$rc" = 2
 check "control --help works" sh -c "bash '$REPO/install.sh' control --help | grep -q -- '--no-agent-rules'"
 finish

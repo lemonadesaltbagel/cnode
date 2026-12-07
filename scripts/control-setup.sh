@@ -17,7 +17,10 @@
 #   The agent rules block (how coding agents should use rx/wsync/rx nodes) is written by default to
 #   ~/.claude/CLAUDE.md, and to ~/.codex/AGENTS.md if ~/.codex exists, between BEGIN/END markers.
 #   --agent-rules FILE   also write it to FILE (repeatable), e.g. a project's AGENTS.md
-#   --no-agent-rules     do not write the rules block anywhere
+#   --agent-rules-only FILE  write it only to FILE (repeatable), not to ~/.claude/CLAUDE.md or
+#                        ~/.codex/AGENTS.md, and remove it from those; remembered for later re-runs
+#   --agent-rules-default  forget --agent-rules-only: back to ~/.claude/CLAUDE.md (+ AGENTS.md)
+#   --no-agent-rules     do not write the rules block anywhere (this run)
 #   --lang en|zh-CN      language of the rules block (default en)
 #   --no-install         do not install mutagen or the docker CLI (use what is on PATH)
 #   --no-docker          skip everything Docker (CLI install and docker contexts)
@@ -25,7 +28,7 @@
 # Safe to re-run: files are only rewritten when their content changes.
 set -euo pipefail
 
-HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); NORULES=0; LANG_=en
+HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); ONLY=(); ONLY_SET=0; NORULES=0; LANG_=en
 INSTALL=1; DOCKER=1; DOCKER_DEFAULT=1; SRC=""
 FLEET_INIT=""; FLEET_JOIN=""; FLEET_CA=""; FLEET_NAME=""; FLEET_NOPASS=0
 MUTAGEN_VERSION="${MUTAGEN_VERSION:-0.18.1}"
@@ -43,6 +46,8 @@ while [ $# -gt 0 ]; do
     --no-passphrase) FLEET_NOPASS=1; shift ;;
     --accept-new|--copy-id) shift ;;   # (now the default behaviour)
     --agent-rules) RULES+=("${2:?}"); shift 2 ;;
+    --agent-rules-only) f="${2:?}"; case "$f" in /*) ;; *) f="$PWD/$f" ;; esac; ONLY+=("$f"); ONLY_SET=1; shift 2 ;;
+    --agent-rules-default) ONLY=(); ONLY_SET=1; shift ;;
     --no-agent-rules) NORULES=1; shift ;;
     --lang) LANG_="${2:?}"; shift 2 ;;
     --no-install) INSTALL=0; shift ;;
@@ -56,6 +61,7 @@ done
 [ -n "$SRC" ] || SRC="$(cd "$(dirname "$0")/.." && pwd)"
 { [ -n "$HOST" ] && [ -z "$USER_" ]; } && { echo "control-setup: --host needs --user" >&2; exit 2; }
 case "$LANG_" in en|zh-CN) ;; *) echo "control-setup: --lang must be en or zh-CN" >&2; exit 2 ;; esac
+{ [ "$NORULES" = 1 ] && [ "$ONLY_SET" = 1 ]; } && { echo "control-setup: --no-agent-rules excludes --agent-rules-only/--agent-rules-default" >&2; exit 2; }
 { [ -n "$FLEET_INIT" ] && [ -n "$FLEET_JOIN" ]; } && { echo "control-setup: --fleet-init and --fleet exclude each other" >&2; exit 2; }
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -169,19 +175,41 @@ elif [ -n "$FLEET_JOIN" ]; then
 fi
 
 if [ "$NORULES" = 0 ]; then
-  RULES=("$HOME/.claude/CLAUDE.md" ${RULES[@]+"${RULES[@]}"})
-  [ -d "$HOME/.codex" ] && RULES+=("$HOME/.codex/AGENTS.md")
+  HOME_RULES=("$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md")
+  is_home_rules() { [ "$1" = "${HOME_RULES[0]}" ] || [ "$1" = "${HOME_RULES[1]}" ]; }
+  # the file without the rules block; the pre-0.1 marker name only counts in the default files
+  strip_rules() {
+    local p=compute-node; is_home_rules "$1" && p='compute-node|wsl-compute'
+    awk -v p="$p" '$0 ~ "^<!-- BEGIN (" p ") -->$"{s=1;next} $0 ~ "^<!-- END (" p ") -->$"{s=0;next} !s' "$1"
+  }
+  if [ "$ONLY_SET" = 1 ]; then
+    { grep -v '^agent_rules=' "$CN_CONF" || true; for f in ${ONLY[@]+"${ONLY[@]}"}; do echo "agent_rules=$f"; done; } >"$CN_CONF.new" && mv "$CN_CONF.new" "$CN_CONF"
+  fi
+  ONLY=(); while IFS= read -r f; do [ -n "$f" ] && ONLY+=("$f"); done < <(sed -n 's/^agent_rules=//p' "$CN_CONF")
+  if [ ${#ONLY[@]} -gt 0 ]; then TARGETS=("${ONLY[@]}")
+  else TARGETS=("${HOME_RULES[0]}"); [ -d "$HOME/.codex" ] && TARGETS+=("${HOME_RULES[1]}"); fi
+  TARGETS+=(${RULES[@]+"${RULES[@]}"})
   say "Agent rules block (skip with --no-agent-rules)"
   tpl="$SRC/templates/agent-rules.$LANG_.md"
   [ -f "$tpl" ] || { echo "control-setup: missing $tpl" >&2; exit 1; }
-  for f in "${RULES[@]}"; do
+  for f in "${TARGETS[@]}"; do
     mkdir -p "$(dirname "$f")"; [ -f "$f" ] || : >"$f"
-    body="$(awk '/^<!-- BEGIN (compute-node|wsl-compute) -->$/{s=1;next} /^<!-- END (compute-node|wsl-compute) -->$/{s=0;next} !s' "$f")"
+    body="$(strip_rules "$f")"
     new="$(mktemp)"
     { [ -n "$body" ] && printf '%s\n\n' "$body"; cat "$tpl"; } >"$new"
     if cmp -s "$new" "$f"; then note "unchanged: $f"; else cat "$new" >"$f"; note "updated: $f"; fi
     rm -f "$new"
   done
+  # --agent-rules-only: take the block out of the default files (the rest of them is kept)
+  if [ ${#ONLY[@]} -gt 0 ]; then
+    for f in "${HOME_RULES[@]}"; do
+      printf '%s\n' "${TARGETS[@]}" | grep -qxF "$f" && continue
+      [ -f "$f" ] && grep -qE '^<!-- BEGIN (compute-node|wsl-compute) -->$' "$f" || continue
+      body="$(strip_rules "$f")"
+      if [ -n "$body" ]; then printf '%s\n' "$body" >"$f"; else : >"$f"; fi
+      note "removed the block from: $f"
+    done
+  fi
 fi
 
 echo
