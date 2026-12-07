@@ -15,7 +15,8 @@
 #   --fleet-name NAME    this control node's name in the fleet (default: the hostname)
 #   --no-passphrase      --fleet-init: create the CA key without a passphrase (not recommended)
 #   The agent rules block (how coding agents should use rx/wsync/rx nodes) is written by default to
-#   ~/.claude/CLAUDE.md, and to ~/.codex/AGENTS.md if ~/.codex exists, between BEGIN/END markers.
+#   ~/.claude/CLAUDE.md, and to ~/.codex/AGENTS.md if ~/.codex exists, between BEGIN/END markers
+#   (~/.codex is $CODEX_HOME when that is set).
 #   --agent-rules FILE   also write it to FILE (repeatable), e.g. a project's AGENTS.md
 #   --agent-rules-only FILE  write it only to FILE (repeatable), not to ~/.claude/CLAUDE.md or
 #                        ~/.codex/AGENTS.md, and remove it from those; remembered for later re-runs
@@ -194,7 +195,8 @@ elif [ -n "$FLEET_JOIN" ]; then
 fi
 
 if [ "$NORULES" = 0 ]; then
-  HOME_RULES=("$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md")
+  CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"   # Codex reads AGENTS.md, hooks.json and config.toml from here
+  HOME_RULES=("$HOME/.claude/CLAUDE.md" "$CODEX_DIR/AGENTS.md")
   is_home_rules() { [ "$1" = "${HOME_RULES[0]}" ] || [ "$1" = "${HOME_RULES[1]}" ]; }
   # the file without the rules block; the pre-0.1 marker name only counts in the default files
   strip_rules() {
@@ -212,7 +214,7 @@ if [ "$NORULES" = 0 ]; then
     { grep -v '^agent_rules_hook=' "$CN_CONF" || true; if [ "$HOOK" = 1 ]; then echo agent_rules_hook=1; fi; } >"$CN_CONF.new" && mv "$CN_CONF.new" "$CN_CONF"
   fi
   HOOK=0; [ ${#SCOPE[@]} -gt 0 ] && grep -qx 'agent_rules_hook=1' "$CN_CONF" && HOOK=1
-  [ "$HOOK" = 1 ] && [ ! -d "$HOME/.codex" ] && { note "no ~/.codex: no Codex hook"; HOOK=0; }
+  [ "$HOOK" = 1 ] && [ ! -d "$CODEX_DIR" ] && { note "no $CODEX_DIR: no Codex hook"; HOOK=0; }
   say "Agent rules block (skip with --no-agent-rules)"
   tpl="$SRC/templates/agent-rules.$LANG_.md"
   [ -f "$tpl" ] || { echo "control-setup: missing $tpl" >&2; exit 1; }
@@ -222,7 +224,7 @@ if [ "$NORULES" = 0 ]; then
     for f in "${ONLY[@]}"; do TARGETS+=("$f"); TPLS+=("$tpl"); done
   elif [ ${#SCOPE[@]} -gt 0 ]; then
     for d in "${SCOPE[@]}"; do TARGETS+=("$d/CLAUDE.md"); TPLS+=("$tpl"); done
-    if [ -d "$HOME/.codex" ] && [ "$HOOK" = 0 ]; then
+    if [ -d "$CODEX_DIR" ] && [ "$HOOK" = 0 ]; then
       dirs=""; for d in "${SCOPE[@]}"; do dirs="${dirs:+$dirs, }\`$d\`"; done
       if [ "$LANG_" = zh-CN ]; then line="- 适用范围：仅当工作目录在 $dirs 之内（含子目录）时适用，其他目录下忽略本节。"
       else line="- Scope: these rules apply only when the working directory is inside $dirs (or below); ignore this section everywhere else."; fi
@@ -231,7 +233,7 @@ if [ "$NORULES" = 0 ]; then
     fi
   else
     TARGETS+=("${HOME_RULES[0]}"); TPLS+=("$tpl")
-    [ -d "$HOME/.codex" ] && { TARGETS+=("${HOME_RULES[1]}"); TPLS+=("$tpl"); }
+    [ -d "$CODEX_DIR" ] && { TARGETS+=("${HOME_RULES[1]}"); TPLS+=("$tpl"); }
   fi
   for f in ${RULES[@]+"${RULES[@]}"}; do TARGETS+=("$f"); TPLS+=("$tpl"); done
   i=0
@@ -259,10 +261,10 @@ if [ "$NORULES" = 0 ]; then
   if [ "$HOOK" = 1 ]; then
     say "Codex SessionStart hook (rules only inside the scope)"
     mkdir -p "$SHARE"; copy_if_changed "$tpl" "$SHARE/agent-rules.md" 644
-    python3 "$SRC/scripts/codex-hook.py" on "$HOME/.codex" "$hook_cmd" || { warn "Codex hook not installed"; exit 1; }
-  elif grep -qF "$hook_cmd" "$HOME/.codex/hooks.json" 2>/dev/null || grep -qx '# BEGIN compute-node' "$HOME/.codex/config.toml" 2>/dev/null; then
+    python3 "$SRC/scripts/codex-hook.py" on "$CODEX_DIR" "$hook_cmd" || { warn "Codex hook not installed"; exit 1; }
+  elif grep -qF "$hook_cmd" "$CODEX_DIR/hooks.json" 2>/dev/null || grep -qx '# BEGIN compute-node' "$CODEX_DIR/config.toml" 2>/dev/null; then
     say "Codex SessionStart hook: removing"
-    if have python3; then python3 "$SRC/scripts/codex-hook.py" off "$HOME/.codex" "$hook_cmd"
+    if have python3; then python3 "$SRC/scripts/codex-hook.py" off "$CODEX_DIR" "$hook_cmd"
     else warn "python3 missing: remove the cnode agent-rules-hook entry from ~/.codex/hooks.json and the compute-node block from ~/.codex/config.toml by hand"; fi
     rm -f "$SHARE/agent-rules.md"
   fi

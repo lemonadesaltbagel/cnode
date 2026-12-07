@@ -281,5 +281,8 @@ check "re-run without options keeps the hook unchanged" test "$before" = "$(snap
 as_user "$H6" bash "$REPO/install.sh" control --no-install --no-agent-rules-hook </dev/null >/dev/null 2>&1
 check "--no-agent-rules-hook removes hooks.json and the trust block" sh -c "test ! -e '$H6/.codex/hooks.json' && ! grep -q 'compute-node' '$H6/.codex/config.toml' && grep -q trust_level '$H6/.codex/config.toml'"
 check "--no-agent-rules-hook: ~/.codex/AGENTS.md gets the scoped block back" grep -q '^- Scope:' "$H6/.codex/AGENTS.md"
+H7="$(new_home home7)"; mkdir -p "$H7/cx" "$H7/ws"
+as_user "$H7" env CODEX_HOME="$H7/cx" bash "$REPO/install.sh" control --no-install --agent-rules-scope "$H7/ws" --agent-rules-hook </dev/null >/dev/null 2>&1
+check "CODEX_HOME: hook and trust go there, not to ~/.codex" sh -c "grep -q agent-rules-hook '$H7/cx/hooks.json' && grep -qF '$H7/cx/hooks.json:session_start:0:0' '$H7/cx/config.toml' && test ! -e '$H7/.codex'"
 check "control --help works" sh -c "bash '$REPO/install.sh' control --help | grep -q -- '--no-agent-rules'"
 finish
