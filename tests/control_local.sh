@@ -240,5 +240,20 @@ check "--agent-rules-default writes the default files again" sh -c "grep -q 'BEG
 check "--agent-rules-default forgets the saved targets" sh -c "! grep -q '^agent_rules=' '$H5/.config/compute-node/config'"
 as_user "$H5" bash "$REPO/install.sh" control --no-install --no-agent-rules --agent-rules-only "$H5/x.md" </dev/null >/dev/null 2>&1; rc=$?
 check "--no-agent-rules with --agent-rules-only is refused" test "$rc" = 2
+echo "-- agent rules: --agent-rules-scope DIR"
+mkdir -p "$H5/ws/repo"
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-only "$H5/rules.md" </dev/null >/dev/null 2>&1
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-scope "$H5/ws" </dev/null >/dev/null 2>&1
+check "Claude Code: block in DIR/CLAUDE.md" grep -q '^<!-- BEGIN compute-node -->$' "$H5/ws/CLAUDE.md"
+check "Claude Code: block removed from ~/.claude/CLAUDE.md, own notes kept" sh -c "grep -q 'my global notes' '$H5/.claude/CLAUDE.md' && ! grep -q 'compute-node' '$H5/.claude/CLAUDE.md'"
+check "Codex: ~/.codex/AGENTS.md keeps the block, limited to DIR" sh -c "sed -n 3p '$H5/.codex/AGENTS.md' | grep -qF 'inside \`$H5/ws\`'"
+check "scope replaces the saved --agent-rules-only" sh -c "grep -qx 'agent_rules_scope=$H5/ws' '$H5/.config/compute-node/config' && ! grep -q '^agent_rules=' '$H5/.config/compute-node/config'"
+before="$(snapshot "$H5")"
+as_user "$H5" bash "$REPO/install.sh" control --no-install </dev/null >/dev/null 2>&1
+check "re-run without options keeps the scope" test "$before" = "$(snapshot "$H5")"
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-scope "$H5/nope" </dev/null >/dev/null 2>&1; rc=$?
+check "--agent-rules-scope of a missing directory is refused" test "$rc" = 2
+as_user "$H5" bash "$REPO/install.sh" control --no-install --agent-rules-default </dev/null >/dev/null 2>&1
+check "--agent-rules-default forgets the scope" sh -c "! grep -q '^agent_rules_scope=' '$H5/.config/compute-node/config' && grep -q 'BEGIN compute-node' '$H5/.claude/CLAUDE.md'"
 check "control --help works" sh -c "bash '$REPO/install.sh' control --help | grep -q -- '--no-agent-rules'"
 finish

@@ -28,9 +28,11 @@ Fleet: add a compute or control node once, every machine has it.
   `--no-docker` is remembered for the background sync
 - `cn-status --json` / `rx nodes --json`: `fleet` (CA, serial, revoked count, host certificate)
 - agent rules: never run fleet admin commands, tell the user instead
-- agent rules: `control --agent-rules-only FILE` writes the block only to FILE and removes it from
-  `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md`, remembered for re-runs (`--agent-rules-default`
-  goes back); the pre-0.1 `wsl-compute` markers are only replaced in those two default files
+- agent rules: `control --agent-rules-scope DIR` limits the rules to DIR (Claude Code:
+  `DIR/CLAUDE.md`; Codex: `~/.codex/AGENTS.md` with a line naming DIR, since Codex stops at the
+  git root); `--agent-rules-only FILE` writes the block only to FILE; both take it out of
+  `~/.claude/CLAUDE.md` and are remembered for re-runs (`--agent-rules-default` goes back); the
+  pre-0.1 `wsl-compute` markers are only replaced in the two default files
 - tests: `fleetlocal` (gh emulated on a directory) and `fleet` (3 nodes, 2 control users, real
   certificates)
 

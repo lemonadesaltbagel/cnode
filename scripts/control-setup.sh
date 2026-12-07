@@ -19,7 +19,11 @@
 #   --agent-rules FILE   also write it to FILE (repeatable), e.g. a project's AGENTS.md
 #   --agent-rules-only FILE  write it only to FILE (repeatable), not to ~/.claude/CLAUDE.md or
 #                        ~/.codex/AGENTS.md, and remove it from those; remembered for later re-runs
-#   --agent-rules-default  forget --agent-rules-only: back to ~/.claude/CLAUDE.md (+ AGENTS.md)
+#   --agent-rules-scope DIR  the rules only apply under DIR (repeatable; nested git repos too):
+#                        Claude Code gets DIR/CLAUDE.md (read from every parent directory); Codex
+#                        only reads AGENTS.md up to the git root, so ~/.codex/AGENTS.md keeps the
+#                        block with a line limiting it to DIR; remembered for later re-runs
+#   --agent-rules-default  forget --agent-rules-only/--agent-rules-scope: back to the defaults
 #   --no-agent-rules     do not write the rules block anywhere (this run)
 #   --lang en|zh-CN      language of the rules block (default en)
 #   --no-install         do not install mutagen or the docker CLI (use what is on PATH)
@@ -28,7 +32,7 @@
 # Safe to re-run: files are only rewritten when their content changes.
 set -euo pipefail
 
-HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); ONLY=(); ONLY_SET=0; NORULES=0; LANG_=en
+HOST=""; USER_="" ; PORT=2222; NAME=wsl; FP=""; RULES=(); ONLY=(); SCOPE=(); ONLY_SET=0; NORULES=0; LANG_=en
 INSTALL=1; DOCKER=1; DOCKER_DEFAULT=1; SRC=""
 FLEET_INIT=""; FLEET_JOIN=""; FLEET_CA=""; FLEET_NAME=""; FLEET_NOPASS=0
 MUTAGEN_VERSION="${MUTAGEN_VERSION:-0.18.1}"
@@ -47,7 +51,9 @@ while [ $# -gt 0 ]; do
     --accept-new|--copy-id) shift ;;   # (now the default behaviour)
     --agent-rules) RULES+=("${2:?}"); shift 2 ;;
     --agent-rules-only) f="${2:?}"; case "$f" in /*) ;; *) f="$PWD/$f" ;; esac; ONLY+=("$f"); ONLY_SET=1; shift 2 ;;
-    --agent-rules-default) ONLY=(); ONLY_SET=1; shift ;;
+    --agent-rules-scope) d="${2:?}"; [ -d "$d" ] || { echo "control-setup: --agent-rules-scope: no directory $d" >&2; exit 2; }
+      SCOPE+=("$(cd "$d" && pwd)"); ONLY_SET=1; shift 2 ;;
+    --agent-rules-default) ONLY=(); SCOPE=(); ONLY_SET=1; shift ;;
     --no-agent-rules) NORULES=1; shift ;;
     --lang) LANG_="${2:?}"; shift 2 ;;
     --no-install) INSTALL=0; shift ;;
@@ -61,7 +67,8 @@ done
 [ -n "$SRC" ] || SRC="$(cd "$(dirname "$0")/.." && pwd)"
 { [ -n "$HOST" ] && [ -z "$USER_" ]; } && { echo "control-setup: --host needs --user" >&2; exit 2; }
 case "$LANG_" in en|zh-CN) ;; *) echo "control-setup: --lang must be en or zh-CN" >&2; exit 2 ;; esac
-{ [ "$NORULES" = 1 ] && [ "$ONLY_SET" = 1 ]; } && { echo "control-setup: --no-agent-rules excludes --agent-rules-only/--agent-rules-default" >&2; exit 2; }
+{ [ "$NORULES" = 1 ] && [ "$ONLY_SET" = 1 ]; } && { echo "control-setup: --no-agent-rules excludes --agent-rules-only/-scope/-default" >&2; exit 2; }
+{ [ ${#ONLY[@]} -gt 0 ] && [ ${#SCOPE[@]} -gt 0 ]; } && { echo "control-setup: --agent-rules-only and --agent-rules-scope exclude each other" >&2; exit 2; }
 { [ -n "$FLEET_INIT" ] && [ -n "$FLEET_JOIN" ]; } && { echo "control-setup: --fleet-init and --fleet exclude each other" >&2; exit 2; }
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -183,25 +190,45 @@ if [ "$NORULES" = 0 ]; then
     awk -v p="$p" '$0 ~ "^<!-- BEGIN (" p ") -->$"{s=1;next} $0 ~ "^<!-- END (" p ") -->$"{s=0;next} !s' "$1"
   }
   if [ "$ONLY_SET" = 1 ]; then
-    { grep -v '^agent_rules=' "$CN_CONF" || true; for f in ${ONLY[@]+"${ONLY[@]}"}; do echo "agent_rules=$f"; done; } >"$CN_CONF.new" && mv "$CN_CONF.new" "$CN_CONF"
+    { grep -vE '^agent_rules(_scope)?=' "$CN_CONF" || true
+      for f in ${ONLY[@]+"${ONLY[@]}"}; do echo "agent_rules=$f"; done
+      for d in ${SCOPE[@]+"${SCOPE[@]}"}; do echo "agent_rules_scope=$d"; done; } >"$CN_CONF.new" && mv "$CN_CONF.new" "$CN_CONF"
   fi
   ONLY=(); while IFS= read -r f; do [ -n "$f" ] && ONLY+=("$f"); done < <(sed -n 's/^agent_rules=//p' "$CN_CONF")
-  if [ ${#ONLY[@]} -gt 0 ]; then TARGETS=("${ONLY[@]}")
-  else TARGETS=("${HOME_RULES[0]}"); [ -d "$HOME/.codex" ] && TARGETS+=("${HOME_RULES[1]}"); fi
-  TARGETS+=(${RULES[@]+"${RULES[@]}"})
+  SCOPE=(); while IFS= read -r d; do [ -n "$d" ] && SCOPE+=("$d"); done < <(sed -n 's/^agent_rules_scope=//p' "$CN_CONF")
   say "Agent rules block (skip with --no-agent-rules)"
   tpl="$SRC/templates/agent-rules.$LANG_.md"
   [ -f "$tpl" ] || { echo "control-setup: missing $tpl" >&2; exit 1; }
+  # TARGETS[i] gets the block from TPLS[i]
+  TARGETS=(); TPLS=()
+  if [ ${#ONLY[@]} -gt 0 ]; then
+    for f in "${ONLY[@]}"; do TARGETS+=("$f"); TPLS+=("$tpl"); done
+  elif [ ${#SCOPE[@]} -gt 0 ]; then
+    for d in "${SCOPE[@]}"; do TARGETS+=("$d/CLAUDE.md"); TPLS+=("$tpl"); done
+    if [ -d "$HOME/.codex" ]; then
+      dirs=""; for d in "${SCOPE[@]}"; do dirs="${dirs:+$dirs, }\`$d\`"; done
+      if [ "$LANG_" = zh-CN ]; then line="- 适用范围：仅当工作目录在 $dirs 之内（含子目录）时适用，其他目录下忽略本节。"
+      else line="- Scope: these rules apply only when the working directory is inside $dirs (or below); ignore this section everywhere else."; fi
+      scoped="$(mktemp)"; awk -v l="$line" '{print} NR==2{print l}' "$tpl" >"$scoped"
+      TARGETS+=("${HOME_RULES[1]}"); TPLS+=("$scoped")
+    fi
+  else
+    TARGETS+=("${HOME_RULES[0]}"); TPLS+=("$tpl")
+    [ -d "$HOME/.codex" ] && { TARGETS+=("${HOME_RULES[1]}"); TPLS+=("$tpl"); }
+  fi
+  for f in ${RULES[@]+"${RULES[@]}"}; do TARGETS+=("$f"); TPLS+=("$tpl"); done
+  i=0
   for f in "${TARGETS[@]}"; do
     mkdir -p "$(dirname "$f")"; [ -f "$f" ] || : >"$f"
     body="$(strip_rules "$f")"
     new="$(mktemp)"
-    { [ -n "$body" ] && printf '%s\n\n' "$body"; cat "$tpl"; } >"$new"
+    { [ -n "$body" ] && printf '%s\n\n' "$body"; cat "${TPLS[$i]}"; } >"$new"
     if cmp -s "$new" "$f"; then note "unchanged: $f"; else cat "$new" >"$f"; note "updated: $f"; fi
-    rm -f "$new"
+    rm -f "$new"; i=$((i + 1))
   done
-  # --agent-rules-only: take the block out of the default files (the rest of them is kept)
-  if [ ${#ONLY[@]} -gt 0 ]; then
+  [ -n "${scoped:-}" ] && rm -f "$scoped"
+  # --agent-rules-only/-scope: take the block out of the default files it no longer goes to
+  if [ $((${#ONLY[@]} + ${#SCOPE[@]})) -gt 0 ]; then
     for f in "${HOME_RULES[@]}"; do
       printf '%s\n' "${TARGETS[@]}" | grep -qxF "$f" && continue
       [ -f "$f" ] && grep -qE '^<!-- BEGIN (compute-node|wsl-compute) -->$' "$f" || continue
